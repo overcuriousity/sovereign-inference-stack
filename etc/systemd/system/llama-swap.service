@@ -1,0 +1,32 @@
+[Unit]
+Description=Llama-Swap Model Switching Proxy
+Documentation=https://github.com/mostlygeek/llama-swap
+# Not network-online: llama-swap listens on all addresses and needs no network to start.
+After=network.target
+
+[Service]
+Type=simple
+# Runs as root. For a user of its own set User= and Group= (it needs the groups video and render).
+WorkingDirectory=/home/inference/llama-swap
+
+ExecStart=/usr/local/bin/llama-swap -config /home/inference/llama-swap/config.yaml -watch-config -listen 0.0.0.0:8080
+
+Environment="PATH=/home/inference/.local/bin:/usr/local/bin:/usr/bin:/bin"
+
+Restart=on-failure
+RestartSec=10
+StartLimitBurst=3
+StartLimitInterval=60
+
+TimeoutStartSec=300
+TimeoutStopSec=30
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=llama-swap
+
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

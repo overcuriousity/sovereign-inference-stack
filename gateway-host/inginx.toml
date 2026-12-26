@@ -1,0 +1,7 @@
+# Wait up to 30 min for the backend to start answering (default 300).
+# Long prompts and non-streaming answers send nothing until they are ready.
+upstream_timeout_secs = 1800
+
+# Allow 10 min of silence inside a stream (default 120).
+# Reading a 400K-token prompt takes about 6.5 min.
+upstream_stream_idle_secs = 600

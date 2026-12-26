@@ -1,0 +1,48 @@
+# Open WebUI, web search and an updater. The sandbox is in workspace/. Setup: ../docs/INSTALL.md
+#
+# Versions this worked with in December 2026 (image@sha256):
+#   ghcr.io/open-webui/open-webui:v0.14.3              f910de1a833329094ae470cf4dafadebd11dbc597e18a40023e6dc1ae551edd6
+#   searxng/searxng:2026.12.22-3d7dbb6a3               56b2e6d3c3d1ba7dc91d85404a84fadf9138e7ccb88bdd55571f2840390354e6
+#   ghcr.io/open-webui/open-terminal                   348666ae902584b3945156006965034d5e9007548d9f252a53c587c0a316457b
+#   nickfedor/watchtower                               9d46211c4dcdb089b8a7e5245feb4be86e5c7c8ea099c13366cbd73db46106b6
+name: webui
+
+services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: open-webui
+    restart: always
+    init: true
+    env_file: open-webui.env
+    ports: ["127.0.0.1:3000:8080"]     # only for the nginx on this machine
+    volumes: ["open-webui:/app/backend/data"]
+    networks: [open-webui-net, workspace-net]
+
+  searxng:
+    image: searxng/searxng:latest
+    container_name: searxng
+    restart: always
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?openssl rand -hex 32}
+      SEARXNG_CONTACT_URL: ${SEARXNG_CONTACT_URL:-}   # Wikipedia, Wikidata and OpenStreetMap stay off without it
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+      - searxng-cache:/var/cache/searxng
+    networks: [open-webui-net]
+    logging: {options: {max-size: 1m, max-file: "1"}}
+
+  # Updates only open-webui, every 6 hours
+  watchtower:
+    image: nickfedor/watchtower:latest
+    container_name: watchtower
+    restart: unless-stopped
+    command: --cleanup --interval 21600 open-webui
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+
+# Fixed names, because workspace/create.sh and the manual refer to them
+networks:
+  open-webui-net: {name: open-webui-net}
+  workspace-net: {name: workspace-net}
+volumes:
+  open-webui: {name: open-webui}
+  searxng-cache: {name: searxng-cache}

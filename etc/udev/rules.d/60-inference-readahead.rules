@@ -1,0 +1,2 @@
+# Large sequential reads when llama-swap loads multi-GB model files (cold start 8.0s -> 6.4s).
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="sd[a-z]", ATTR{queue/read_ahead_kb}="4096"

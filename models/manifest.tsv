@@ -1,0 +1,42 @@
+# HF repo	path in repo	size	used by (llama-swap model id)	sha256	HF commit
+# December 2026: the commits have exactly the files with these hashes.
+# Qwen4-35B-A3B: the "-00001-of-00002" GGUF holds the transformer; part 2 is the n-gram/PLE table loaded via --ple (kept on SSD, read lazily)
+ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF	Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf	15.5 GB	qwen4-35b-a3b, qwen4-35b-a3b-512k	6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033	5b8788d17dd22efd7ba0b78c05ac2d02ce35a121
+ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF	Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf	13.4 GB	qwen4-35b-a3b-fast	d7d93422aa6c6dc9b98aec2e641f4d623c01345e51a7252056694c794e09af11	5b8788d17dd22efd7ba0b78c05ac2d02ce35a121
+ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF	ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf	21.8 GB	all qwen4 variants (--ple)	537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e	5b8788d17dd22efd7ba0b78c05ac2d02ce35a121
+ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF	mmproj-Qwen4-35B-A3B-BF16.gguf	0.9 GB	qwen4 vision	93d26db1c905ea7fe0635cd85ff7622c477b94dc5d6fbe3f9926a14ad123d69a	5b8788d17dd22efd7ba0b78c05ac2d02ce35a121
+# embeddinggemma:300m MUST stay this exact file: existing vector stores were built with it
+# sha256 2decb24229f3876b66edee3f0c825edcf3ac46206819ec51aff29fd97e8ce529
+gaianet/embeddinggemma-300m-GGUF	embeddinggemma-300m-Q4_K_M.gguf	0.24 GB	embeddinggemma:300m	2decb24229f3876b66edee3f0c825edcf3ac46206819ec51aff29fd97e8ce529	b0fdaa589cfe26dd4f77f12bf147e76daaebec48
+ggml-org/embeddinggemma-300M-GGUF	embeddinggemma-300M-Q8_0.gguf	0.33 GB	(optional, not in the config) embeddinggemma-300m-st	b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63	0f741b5a6585bd53aeb15cd1372c56f2a0f65e12
+Qwen/Qwen3-Embedding-0.6B-GGUF	Qwen3-Embedding-0.6B-Q8_0.gguf	0.64 GB	(optional, not in the config) qwen3-embedding-0.6b	06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439	370f27d7550e0def9b39c1f16d3fbaa13aa67728
+ggml-org/embeddinggemma-2-GGUF	embeddinggemma-2-Q8_0.gguf	0.31 GB	embeddinggemma-2	2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135	6ea3e3a309d12a4779cfda98b8c19800d2d5da71
+ggml-org/embeddinggemma-2-GGUF	mmproj-embeddinggemma-2-Q8_0.gguf	0.55 GB	embeddinggemma-2	0531309472a6bc6f4b146c3736eee7795ec9db1903c25490d3c937490cef6dd8	6ea3e3a309d12a4779cfda98b8c19800d2d5da71
+ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF	qwen3-reranker-0.6b-q8_0.gguf	0.64 GB	qwen3-reranker-0.6b	22c9979ce4fbcdc5acdc310c6641c32797eff1aa980b8f7a2db8a8ea23429a48	a02f48bb4f057028298c21fa033da2b30d7742d5
+ggml-org/NVIDIA-Nemotron-3.5-Decision-8B-GGUF	NVIDIA-Nemotron-3.5-Decision-8B-Q4_K_M.gguf	5.8 GB	nemotron-3.5-decision-8b	70d8ea741be0d1a896dac4b4dc57c750ac62a994dc919e5c47e6c72e8c0a0768	be8a762f2ec4572a4e1498fd080c122e4cdbda04
+ggml-org/Qwen2.5-Coder-1.5B-Q8_0-GGUF	qwen2.5-coder-1.5b-q8_0.gguf	1.65 GB	qwen2.5-coder-1.5b-fim	29871c94d15727a6e243f79a37113d4ae625a6215b5e800bf41a23af2da32832	8be1b8a895a84beea772817caaa71eba6b6e0d07
+ggml-org/cohere-transcribe-2.0-GGUF	cohere-transcribe-2.0-Q8_0.gguf	0.16 GB	cohere-transcribe-2.0	5f116bff673ecc27741874ee67d1a21e81afac19ea6bdf0444a49d91dbf1077b	b26fe47af11efd31155c56ae45299a56840fcfb8
+ggml-org/cohere-transcribe-2.0-GGUF	mmproj-cohere-transcribe-2.0-Q8_0.gguf	2.1 GB	cohere-transcribe-2.0	0e454afa0be67a1bd0b9bd9ee04ddd3edaec613a0ba709d0ef9b067000b94a7a	b26fe47af11efd31155c56ae45299a56840fcfb8
+ggml-org/cohere-transcribe-2.0-nano-GGUF	cohere-transcribe-2.0-nano-Q8_0.gguf	0.09 GB	cohere-transcribe-2.0-nano	f74c2d3aad7fd4d21a35d4f073c52f773174f23f08e45714310defbc5ca711b7	b136349f147af4160b079e667e00601eda37a4a8
+ggml-org/cohere-transcribe-2.0-nano-GGUF	mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf	0.38 GB	cohere-transcribe-2.0-nano	8d63b09ac86cea21f190e35a3e7dabd0a1357499590fa9c7984c6e72c51ef90c	b136349f147af4160b079e667e00601eda37a4a8
+ggml-org/ZONOS3-Mini-GGUF	ZONOS3-Mini-Q8_0.gguf	0.85 GB	zonos3-mini	60568efc88e2f9231f4f5c061e246421f575986642d72ab9ae68f77d6cf76be4	932e429e3c75b5eda8325bf9c21f6c3d2b3059e2
+ggml-org/ZONOS3-Mini-GGUF	mmproj-ZONOS3-Mini-F32.gguf	1.14 GB	zonos3-mini	aeeb92325b4b6927bef656390b78e1246148065f947d8b59c2663557a809414d	932e429e3c75b5eda8325bf9c21f6c3d2b3059e2
+leejet/Z-Image-Turbo-GGUF	z_image_turbo-Q8_0.gguf	6.6 GB	z-image-turbo	df1c5baa86d1398c979495a6072dbcee79444fdb884a2445582ba0769c44e9a1	c61c0e422dc8b541b7548cf33a4ef8302b0f8085
+Comfy-Org/Z-Image-Turbo	split_files/vae/ae.safetensors	0.34 GB	z-image-turbo	afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38	6fc90a3b1b653e935a0d175e260736de25b84df5
+unsloth/Qwen3-4B-Instruct-2507-GGUF	Qwen3-4B-Instruct-2507-Q8_0.gguf	4.3 GB	z-image-turbo (text encoder)	391c1e410fd9f4cf2de2b510273b56a84c19ce18f4fa3bfb3774031dac4ef068	a06e946bb6b655725eafa393f4a9745d460374c9
+unsloth/Qwen-Image-2.1-Turbo-GGUF	qwen-image-2.1-turbo-Q8_0.gguf	7.6 GB	qwen-image-2.1-turbo (non-commercial license)	399d2ddc3636f36456e2f5bfa57187da4e38721bc046430317f42a9eab5b1712	bd53e520a64472adaff780da0b2f2d7eb1605e30
+Comfy-Org/Qwen-Image-2.1	vae/qwen_image_2.1_vae_bf16.safetensors	0.68 GB	qwen-image-2.1-turbo	bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9	aacf31a6d48e707f352ecba714cee0680da3479b
+unsloth/Qwen3-VL-8B-Instruct-GGUF	Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf	5.2 GB	qwen-image-2.1-turbo (text encoder)	e3d1a6e87c5cb31e054f2c3bc0dd82ffde052f613de5eef3665b7bd33c9b703e	b93a7ee713758252c555be4210c00540df954dc2
+Qwen/Qwen3-VL-8B-Instruct-GGUF	mmproj-Qwen3VL-8B-Instruct-F16.gguf	1.16 GB	qwen-image-2.1-turbo (--llm_vision, needed for /v1/images/edits; sha256 ca524100…)	ca524100ebf825c9a870db1c580d03879e0da0ab2541697e2458e64891cf9d38	f982a07559d4a2f6c8744d840bf6fccab30eea96
+# not fetched by this script: whisper.cpp ggml-large-v3.bin (scripts/build-whisper-cpp.sh downloads it)
+ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF	Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf	12.63 GB	muse-glimmer-1.5-30b (sha256 744d7b43…)	744d7b43e7b256047920671588dc3e6ad6fb23b99f5cc68e512cfc856c620762	910b6e20c9764098ef08b708df2e2be98a3c8394
+ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF	mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf	2.06 GB	muse-glimmer-1.5-30b vision (sha256 89348670…)	8934867026bc5c3a34ae42a2fc56b122c30c4e3e8c6724c3ec5ab598371dc107	910b6e20c9764098ef08b708df2e2be98a3c8394
+ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF	dflash-Muse-Glimmer-1.5-30B-Q4_K.gguf	1.88 GB	muse-glimmer-1.5-30b DFlash-2 draft (sha256 0293c28e…)	0293c28e24edb27727b0609e0bcf26a19dc1b9b3d19bdf5f34274e08a0be1745	910b6e20c9764098ef08b708df2e2be98a3c8394
+ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF	Qwen3-TTS-12Hz-1.7B-Base-Q4_K_M.gguf	1.04 GB	qwen3-tts-engine (qwen3-tts and live calls)	8d18c94acb2addd042f97da63c98be144eafa76d0d9495177eab65130cf85129	ca27d74bc954b73dadab5b71ca265d87fc861a7c
+ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF	mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf	0.45 GB	qwen3-tts-engine	6fd65188839bcd6ecc91b277ad471e22a0edfada4699a0fe82f1165c18cfcce2	ca27d74bc954b73dadab5b71ca265d87fc861a7c
+ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF	Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf	11.43 GB	inkling-2-mini	8a3515374c3cd9b65a1677b17e805bb1e32df8e98756e5f0d2fe1837d62aa4cb	8b0c21abbd86a247864dfe7053506a0cd05441bb
+ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF	mmproj-Inkling-2-Mini-BF16.gguf	0.64 GB	inkling-2-mini vision	4f8608d079a581c585b502b456630d935066e2382c53aa4b2aef0a231505b4ba	8b0c21abbd86a247864dfe7053506a0cd05441bb
+ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF	dspark-Inkling-2-Mini-Q8_0.gguf	0.40 GB	inkling-2-mini draft	7cca0010feae71c25c8530b202e05fd9d1eae09f635ae4f5f31b9f20470e8c48	8b0c21abbd86a247864dfe7053506a0cd05441bb
+ggml-org/TML-d24-varloop-research-GGUF	TML-d24-varloop-research-IQ4_NL.gguf	17.6 GB	tml-d24-varloop:1 to :5	e9f70a167e54794bebce2d456b2118730b74fa7c35e23cb1abd4378f66b17bb2	7af7f5e17b57395455bd8a37d8cfefa98824ca6e
+ggml-org/TML-d24-varloop-research-GGUF	mmproj-TML-d24-varloop-research-Q8_0.gguf	0.35 GB	tml-d24-varloop vision	e6c3c50e3b608b83d3d2b3a2eeef374b2fd19512535c2897c851f7f37172d039	7af7f5e17b57395455bd8a37d8cfefa98824ca6e
+mradermacher/talkie-1930-13b-it-hf-GGUF	talkie-1930-13b-it-hf.Q6_K.gguf	11 GB	talkie-1930-13b	0572a0d58194178e3fd9f4263f3dbe1e13ef2029e4ae011b152d378599f6abec	66025827c589d9ad1bc9bd72c7e4e0a63ddec545

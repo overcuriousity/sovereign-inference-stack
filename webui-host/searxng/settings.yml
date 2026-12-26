@@ -1,0 +1,38 @@
+# Only what differs from SearXNG's defaults. The secret key comes from SEARXNG_SECRET in .env.
+use_default_settings: true
+
+search:
+  autocomplete: ""
+  formats: [html, json]     # Open WebUI needs json
+  suspended_times:          # leave engines that block us alone for longer
+    SearxEngineAccessDenied: 86400
+    SearxEngineCaptcha: 86400
+    SearxEngineTooManyRequests: 3600
+
+server:
+  method: POST
+
+outgoing:
+  pool_maxsize: 20
+
+engines:
+  - {name: artic, disabled: false, inactive: false}
+  - {name: bing, disabled: false, inactive: false}
+  - {name: brave, disabled: false, inactive: false}
+  - {name: deviantart, disabled: false, inactive: false}
+  - {name: devicons, disabled: false, inactive: false}
+  - {name: flickr, disabled: false, inactive: false}
+  - {name: google, disabled: false, inactive: false}
+  - {name: google images, disabled: false, inactive: false}
+  - {name: lucide, disabled: false, inactive: false}
+  - {name: mojeek, disabled: false, inactive: false}
+  - {name: mwmbl, disabled: false, inactive: false}
+  - {name: openverse, disabled: false, inactive: false}
+  - {name: qwant images, disabled: false, inactive: false}
+  - {name: qwant news, disabled: false, inactive: false}
+  - {name: qwant videos, disabled: false, inactive: false}
+  - {name: startpage, disabled: false, inactive: false}
+  - {name: startpage images, disabled: false, inactive: false}
+  - {name: startpage news, disabled: false, inactive: false}
+  - {name: yahoo, disabled: false, inactive: false}
+  - {name: yahoo news, disabled: false, inactive: false}

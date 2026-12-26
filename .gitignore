@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+*.part
+*.gguf
+*.safetensors
+*.bin
+*.wav
+*.png
+
+# filled-in settings
+.env
+open-webui.env
+key.env
+local.env
+
+# made by eval/acceptance.py
+eval/fixtures/*.flac

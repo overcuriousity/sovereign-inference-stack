@@ -1,0 +1,757 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mostlygeek/llama-swap/refs/heads/main/config-schema.json
+#
+# llama-swap — AMD Radeon RX 6800 XT 16 GB (gfx1030, ROCm 10.2) · Ryzen 7 5700X 8 vCPU · 64 GB RAM
+# All numbers below were measured on such a machine (December 2026). /home/inference and gpu.example.com are placeholders:
+# scripts/deploy-llama-swap-config.sh fills in the values from local.env.
+#
+# ROUTING: capacity router. Every model declares what it uses:
+#   vram = MiB of GPU memory (measured process footprint, incl. HIP context)
+#   ram  = MiB of host memory (RSS, incl. hot mmap'd expert pages)
+#   gpu  = GPU processes (more than 4 concurrent HIP processes fail on this card)
+# Any combination that fits runs together; otherwise the cheapest idle models (evict_cost) are stopped.
+#
+# POLICY: keep the GPU fully used; swapping is fine, what is minimised is how often a request waits for a cold load.
+# With 64 GB RAM every model file stays in page cache, so reloads are short (main LLM 4.5 s, embedder 2.3 s,
+# reranker 1.3 s). Big jobs (image models) get the whole GPU and push everything else out.
+#
+# DEFAULT RESIDENT SET (preloaded = the RAG stack):
+#   qwen4-35b-a3b at 192K (9.5 GB with an image) + embeddinggemma-2 (1.75) + qwen3-reranker (1.15)
+#   + room for qwen3-tts-engine (3.3), which loads for the first spoken answer = 15.7 of 15.7 GB
+#   + CPU-resident: voice-live
+# Everything else loads on demand. evict_cost order: main 100 < reranker 200 < embeddinggemma-2 1000, so an on-demand
+# GPU model (embeddinggemma:300m, FIM, STT, nemotron) pushes out the main LLM (one 4.5 s reload) rather than the
+# embedder + reranker (two reloads on the next RAG call).
+#
+# Main model runs in "MoE cache" mode: 11.5 GB of experts stay in RAM, the hottest 0.95 GB are cached in VRAM.
+# Decode ~38 tok/s (48 with a 4.3 GB cache, 63 with all experts in VRAM) at full IQ3_XXS quality. qwen4-35b-a3b-fast trades 5% quality
+# for ~90 tok/s (all on GPU + MTP speculative decoding) and pushes out the rest of the GPU set while it runs.
+
+healthCheckTimeout: 300
+logLevel: info
+logTimeFormat: "rfc3339"
+logToStdout: "proxy"
+metricsMaxInMemory: 1000
+startPort: 10001
+sendLoadingState: false
+includeAliasesInList: false
+
+macros:
+  "server": >-
+    /home/inference/.local/bin/llama-server --host 127.0.0.1 --port ${PORT}
+  "qwen4dir": "/home/inference/models/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF"
+  "glimmerdir": "/home/inference/models/ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF"
+  "inklingdir": "/home/inference/models/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF"
+  "varloopdir": "/home/inference/models/ggml-org/TML-d24-varloop-research-GGUF"
+  # everything of the varloop entries except the number of loops and the size of the expert cache
+  "varloop": >-
+    ${server}
+    -m ${varloopdir}/TML-d24-varloop-research-IQ4_NL.gguf
+    --mmproj ${varloopdir}/mmproj-TML-d24-varloop-research-Q8_0.gguf
+    -ngl 99 -dev ROCm0 -cmoe
+    -c 32768 -np 1 -fa on -ctk q8_0 -ctv q8_0
+    -b 8192 -ub 8192 -t 8
+    --jinja --metrics
+
+routing:
+  router:
+    use: capacity
+    settings:
+      capacity:
+        pools:
+          vram: 15700   # of 16368 MiB; ~650 MiB headroom for transient allocations
+          ram: 54000    # of 64231 MiB; ~10 GB stays free for the OS and the page cache that keeps reloads fast
+          gpu: 6        # concurrent HIP processes: each holds 2 of the 14 HW compute queues KFD gets with
+                        # amdgpu.num_kcq=2 (/etc/modprobe.d/amdgpu-kcq.conf). At the default 8 KCQs only 8 were
+                        # left: a 4th process made the HW scheduler spin (90% busy, 45 W) and starved the oldest one.
+
+models:
+  # ==========================================================================================
+  # MAIN LLM — Qwen4-35B-A3B (Dec 2026, Apache-2.0): hybrid thinking, tools, vision, 1M native ctx
+  # 35B MoE, 3B active, 256 experts; 30 linear-attention + 10 sparse-attention layers → tiny KV cache.
+  # ISTA-DASLab GSQ-RCO IQ3_XXS = 100.2% of BF16 task average. 20.5B-param n-gram table stays on SSD (--ple, lazy).
+  # Tested: parallel tool calls, tool follow-up, tool_choice=required, json_schema (strict), json_object,
+  #         reasoning_effort off/low/high, vision, needle @74K tokens.
+  # Reasoning effort: request field "reasoning_effort": off | low | high (default) | xhigh
+  # ==========================================================================================
+  # The expert cache is only 950 MiB (4300 would be faster), so that the voice of live calls (qwen3-tts-engine), the
+  # embedder and the reranker stay loaded next to it.
+  # --cache-disk (all three Qwen4 entries) keeps read prompts across evictions (first word 4 s instead of 14 s, or of 44 s at
+  # 50K tokens). The folders hold readable chats: mode 700, size limit, cron deletes files unused for 7 days. Empty them at every llama-server update (docs/BUILD.md).
+  "qwen4-35b-a3b":
+    name: "Qwen4 35B-A3B (main · thinking · tools · vision · 192K)"
+    description: "Main model. IQ3_XXS GSQ-RCO, MoE cache mode, ~37 tok/s decode, ~1120 tok/s prefill. Default reasoning_effort=high; use :nothink / :low / :xhigh IDs or the request field."
+    cmd: |
+      ${server}
+      -m ${qwen4dir}/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf
+      --ple ${qwen4dir}/ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf
+      --mmproj ${qwen4dir}/mmproj-Qwen4-35B-A3B-BF16.gguf
+      -ngl 99 -dev ROCm0 -cmoe --moe-cache-mib 950
+      -c 196608 -np 1 -fa on -ctk q8_0 -ctv q8_0
+      -b 2048 -ub 2048 -t 8
+      --jinja --metrics
+      --cache-disk /home/inference/llama-cache/qwen4 --cache-disk-max-size 8192
+    aliases: ["main", "qwen4", "vision", "coder", "rag-llm"]
+    capacities: {vram: 9499, ram: 15000, gpu: 1}   # peak with an image; with embedder, reranker and qwen3-tts-engine 15,699
+    evict_cost: 100
+    ttl: 0
+    requestTimeout: 1800
+    filters:
+      setParamsByID:
+        "qwen4-35b-a3b:nothink":
+          reasoning_effort: "off"
+          "temperature?": 0.7
+          "top_p?": 0.8
+          "top_k?": 20
+          "presence_penalty?": 1.5
+        "qwen4-35b-a3b:low":
+          reasoning_effort: "low"
+        "qwen4-35b-a3b:xhigh":
+          reasoning_effort: "xhigh"
+        # ---- optional: names of older models, so that clients which still ask for them get Qwen4 ----
+        "qwen3-5:9b-q8_0-32768-nothink":
+          reasoning_effort: "off"
+          "temperature?": 0.7
+          "top_p?": 0.8
+          "presence_penalty?": 1.5
+        "qwen3-8:9b-q8_0-131072-nothink":
+          reasoning_effort: "off"
+          "temperature?": 0.7
+          "top_p?": 0.8
+          "presence_penalty?": 1.5
+        "ministral-3:14b-instruct-q5_k_m-20480-vision":
+          reasoning_effort: "off"
+          "temperature?": 0.7
+          "top_p?": 0.8
+        "qwen2.5-coder:14b-q5_k_m-32768":
+          reasoning_effort: "off"
+          "temperature?": 0.7
+          "top_p?": 0.8
+        "qwen3-5:9b-q5_k_m-131072":
+          reasoning_effort: "high"
+        "qwen3-5:9b-q8_0-131072":
+          reasoning_effort: "high"
+        "qwen3-5:9b-q5_k_m-40960-light":
+          reasoning_effort: "high"
+        "ornith:9b-q8_0-131072":
+          reasoning_effort: "high"
+    capabilities:
+      tools: true
+      reasoning: true
+      reasoning_efforts: ["off", "low", "high", "xhigh"]
+      in: [text, image]
+      out: [text]
+      context: 196608
+
+  "qwen4-35b-a3b-fast":
+    name: "Qwen4 35B-A3B fast (all-GPU + MTP speculative decoding)"
+    description: "IQ2_S GSQ-RCO (95% of BF16) fully in VRAM + built-in MTP draft (3 tokens): ~90 tok/s. 64K ctx. Evicts reranker/decision model while loaded."
+    cmd: |
+      ${server}
+      -m ${qwen4dir}/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf
+      --ple ${qwen4dir}/ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf
+      --mmproj ${qwen4dir}/mmproj-Qwen4-35B-A3B-BF16.gguf
+      -ngl 99 -dev ROCm0 -c 65536 -np 1 -fa on -ctk q8_0 -ctv q8_0
+      -b 2048 -ub 1024 -t 8 -lm dio
+      --spec-type draft-mtp --spec-draft-n-max 3
+      --jinja --metrics
+      --cache-disk /home/inference/llama-cache/qwen4-fast --cache-disk-max-size 8192
+    aliases: ["fast-chat"]
+    capacities: {vram: 14900, ram: 4500, gpu: 1}
+    evict_cost: 40
+    ttl: 900
+    requestTimeout: 1800
+    filters:
+      setParamsByID:
+        "qwen4-35b-a3b-fast:nothink":
+          reasoning_effort: "off"
+          "temperature?": 0.7
+          "top_p?": 0.8
+          "presence_penalty?": 1.5
+    capabilities:
+      tools: true
+      reasoning: true
+      reasoning_efforts: ["off", "low", "high", "xhigh"]
+      in: [text, image]
+      out: [text]
+      context: 65536
+
+  "qwen4-35b-a3b-512k":
+    name: "Qwen4 35B-A3B long context (512K)"
+    description: "Same IQ3_XXS weights, 512K-token q8 KV cache (6.9 GB), expert cache auto-sized. Needle found at 400K tokens; prefill ~1050 tok/s → 400K prompt ≈ 6.5 min. Evicts everything except embeddings."
+    cmd: |
+      ${server}
+      -m ${qwen4dir}/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf
+      --ple ${qwen4dir}/ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf
+      -ngl 99 -dev ROCm0 -cmoe --moe-cache-fit
+      -c 524288 -np 1 -fa on -ctk q8_0 -ctv q8_0
+      -b 1024 -ub 1024 -t 8
+      --jinja --metrics
+      --cache-disk /home/inference/llama-cache/qwen4-512k --cache-disk-max-size 16384
+    aliases: ["long"]
+    capacities: {vram: 15700, ram: 15000, gpu: 1}   # whole GPU: --moe-cache-fit takes what is free (measured 15448 MiB)
+    evict_cost: 10
+    ttl: 600
+    requestTimeout: 3600
+    unloadTimeout: 60   # writing a very long chat to the prompt cache takes longer than the default 10 s
+    capabilities:
+      tools: true
+      reasoning: true
+      reasoning_efforts: ["off", "low", "high", "xhigh"]
+      in: [text]
+      out: [text]
+      context: 524288
+
+  # ==========================================================================================
+  # AGENT / HARD CODING — Muse Glimmer 1.5 30B (Meta, 2026-12-18, Apache-2.0).
+  # Dense 29.6B: stronger than Qwen4 on agentic coding, computer use, vision and multilingual
+  # (Meta's card: AA index 34 vs 25, DeepSWE 74.1 vs 63.0) with ~3x shorter reasoning, but ~9x the
+  # compute per token, so prompt reading is much slower. Hence on demand with the WHOLE GPU (vision + DFlash
+  # draft included); Qwen4 stays the main/RAG model. ISTA-DASLab GSQ-RCO IQ3_XXS: 99.7% of BF16 task average.
+  # The 2.69 GB token embedding stays in RAM (llama.cpp keeps it on the CPU).
+  # Sampling defaults (temp 1.0, top-p 0.95, top-k 64) and reasoning_effort (default xhigh) come from the GGUF.
+  # ==========================================================================================
+  "muse-glimmer-1.5-30b":
+    name: "Muse Glimmer 1.5 30B (agentic · coding · vision · exclusive GPU)"
+    description: "Meta's dense 30B for hard agent/coding tasks. Takes the whole GPU (pushes out the RAG set). Default reasoning_effort=xhigh; :high / :low IDs or the request field."
+    cmd: |
+      ${server}
+      -m ${glimmerdir}/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf
+      --mmproj ${glimmerdir}/mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf
+      --model-draft ${glimmerdir}/dflash-Muse-Glimmer-1.5-30B-Q4_K.gguf
+      --spec-type draft-dflash --spec-draft-n-max 15
+      -ngl 99 -ngld 99 -dev ROCm0 -devd ROCm0
+      -c 131072 -np 1 -fa on -ctk q8_0 -ctv q8_0
+      -b 2048 -ub 512 -t 8
+      --jinja --metrics
+    # VRAM (MiB, measured): weights 9465, KV 128K 946, draft 1844 + 260, vision 2248, compute buffers.
+    # At -ub 1024 the compute buffers (574 main + 932 draft) left ~50 MiB free and the first image crashed
+    # while rocBLAS initialised; -ub 512 halves both.
+    aliases: ["glimmer"]
+    capacities: {vram: 15700, ram: 4000, gpu: 1}   # whole GPU; RAM measured 0.6 GB own + 2.9 GB mapped embedding
+    evict_cost: 5
+    ttl: 600
+    requestTimeout: 3600
+    filters:
+      setParamsByID:
+        "muse-glimmer-1.5-30b:high":
+          reasoning_effort: "high"
+        "muse-glimmer-1.5-30b:low":
+          reasoning_effort: "low"
+    capabilities:
+      tools: true
+      reasoning: true
+      reasoning_efforts: ["low", "medium", "high", "xhigh"]
+      in: [text, image, video]
+      out: [text]
+      context: 131072
+
+  # ==========================================================================================
+  # INTERESTING TECHNOLOGY — on demand, here for how they work, not as better assistants.
+  # Each leaves room for embeddinggemma-2 and pushes out the other GPU models.
+  # ==========================================================================================
+  # Inkling 2 Mini (Thinking Machines, 2026-11-20, Apache-2.0): looped transformer, 26B MoE. The middle 12 of its 24 layers
+  # run three times per token. ISTA-DASLab GSQ-RCO IQ3_S: 99.2% of the released model. The draft model makes it write
+  # faster (64-88 instead of 53-55 tok/s) and costs a third of the context (96K without it, -ub 512).
+  # reasoning_effort "none" still thinks briefly, so a small max_tokens can end before the answer.
+  "inkling-2-mini":
+    name: "Inkling 2 Mini 26B (looped transformer · vision · tools · 64K)"
+    description: "Runs its middle layers three times per token. 64-88 tok/s. Default reasoning_effort=high. Weaker than Qwen4 in languages other than English."
+    cmd: |
+      ${server}
+      -m ${inklingdir}/Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf
+      --mmproj ${inklingdir}/mmproj-Inkling-2-Mini-BF16.gguf
+      -md ${inklingdir}/dspark-Inkling-2-Mini-Q8_0.gguf --spec-type draft-dspark
+      -ngl 99 -ngld 99 -dev ROCm0 -devd ROCm0
+      -c 65536 -np 1 -fa on -ctk q8_0 -ctv q8_0
+      -b 2048 -ub 256 -t 8
+      --jinja --metrics
+    aliases: ["inkling"]
+    capacities: {vram: 13900, ram: 12500, gpu: 1}   # measured 13,630 MiB with an image
+    evict_cost: 5
+    ttl: 600
+    requestTimeout: 1800
+    capabilities:
+      tools: true
+      reasoning: true
+      reasoning_efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+      in: [text, image]
+      out: [text]
+      context: 65536
+
+  # TML-d24-varloop-research: Inkling's research sibling, trained with 1 to 5 loops (mostly 3). llama.cpp fixes the number when
+  # the model loads, so every number is an entry of its own over the same file. In Open WebUI one model with a slider
+  # chooses between them (openwebui/loop_count.py). More loops need more memory for the context, so the expert cache shrinks.
+  # --moe-cache-fit took 14,460 MiB, too much next to the embedder.
+  "tml-d24-varloop:1":
+    name: "TML varloop research 26B, 1 loop"
+    description: "Research model whose number of loops can be chosen. 53-69 tok/s. 32K context, vision."
+    cmd: ${varloop} --override-kv inkling2_loop.loop.count=int:1 --moe-cache-mib 5800
+    capacities: {vram: 13900, ram: 18500, gpu: 1}   # measured 13,725 MiB with an image
+    evict_cost: 5
+    ttl: 600
+    requestTimeout: 1800
+    capabilities:
+      reasoning: true
+      in: [text, image]
+      out: [text]
+      context: 32768
+
+  "tml-d24-varloop:2":
+    name: "TML varloop research 26B, 2 loops"
+    description: "Research model whose number of loops can be chosen. 32K context, vision."
+    cmd: ${varloop} --override-kv inkling2_loop.loop.count=int:2 --moe-cache-mib 5450
+    capacities: {vram: 13900, ram: 18500, gpu: 1}   # cache size interpolated between the measured neighbours
+    evict_cost: 5
+    ttl: 600
+    requestTimeout: 1800
+    capabilities:
+      reasoning: true
+      in: [text, image]
+      out: [text]
+      context: 32768
+
+  "tml-d24-varloop:3":
+    name: "TML varloop research 26B, 3 loops"
+    description: "Research model whose number of loops can be chosen. 32-37 tok/s. 32K context, vision."
+    cmd: ${varloop} --override-kv inkling2_loop.loop.count=int:3 --moe-cache-mib 5100
+    aliases: ["tml-d24-varloop"]
+    capacities: {vram: 13900, ram: 18500, gpu: 1}   # measured 13,736 MiB with an image
+    evict_cost: 5
+    ttl: 600
+    requestTimeout: 1800
+    capabilities:
+      reasoning: true
+      in: [text, image]
+      out: [text]
+      context: 32768
+
+  "tml-d24-varloop:4":
+    name: "TML varloop research 26B, 4 loops"
+    description: "Research model whose number of loops can be chosen. 32K context, vision."
+    cmd: ${varloop} --override-kv inkling2_loop.loop.count=int:4 --moe-cache-mib 4775
+    capacities: {vram: 13900, ram: 18500, gpu: 1}   # cache size interpolated between the measured neighbours
+    evict_cost: 5
+    ttl: 600
+    requestTimeout: 1800
+    capabilities:
+      reasoning: true
+      in: [text, image]
+      out: [text]
+      context: 32768
+
+  "tml-d24-varloop:5":
+    name: "TML varloop research 26B, 5 loops"
+    description: "Research model whose number of loops can be chosen. 22-25 tok/s. 32K context, vision."
+    cmd: ${varloop} --override-kv inkling2_loop.loop.count=int:5 --moe-cache-mib 4450
+    capacities: {vram: 13900, ram: 18500, gpu: 1}   # measured 13,747 MiB with an image
+    evict_cost: 5
+    ttl: 600
+    requestTimeout: 1800
+    capabilities:
+      reasoning: true
+      in: [text, image]
+      out: [text]
+      context: 32768
+
+  # Talkie 1930 (Levine, Duvenaud, Radford; Apache-2.0): 13B whose base model read only English text from before 1931.
+  # Native context 2,048 tokens, so no tools, documents or long chats. A curiosity: it gets facts wrong.
+  "talkie-1930-13b":
+    name: "Talkie 1930 13B (knows only the world before 1931)"
+    description: "Chat in English with a model trained on text from before 1931. 2K context, 31-35 tok/s. Not reliable on facts."
+    cmd: |
+      ${server}
+      -m /home/inference/models/mradermacher/talkie-1930-13b-it-hf-GGUF/talkie-1930-13b-it-hf.Q6_K.gguf
+      -ngl 99 -dev ROCm0 -c 2048 -np 1 -b 512 -ub 512 -t 8
+      --jinja --metrics
+    aliases: ["talkie"]
+    capacities: {vram: 13000, ram: 12000, gpu: 1}   # measured 12,816 MiB
+    evict_cost: 5
+    ttl: 600
+    requestTimeout: 600
+    filters:
+      setParams:
+        "temperature?": 0.7
+    capabilities:
+      in: [text]
+      out: [text]
+      context: 2048
+
+  # ==========================================================================================
+  # EMBEDDINGS
+  # ==========================================================================================
+  # Byte-identical to the previous production model (gaianet Q4_K_M, sha256 2decb242…, mean pooling)
+  # so existing vector stores stay valid. -ub 2048 = whole 2048-token context in one ubatch.
+  "embeddinggemma:300m":
+    name: "EmbeddingGemma 300M (for older vector stores)"
+    description: "Unchanged vector space for existing stores. 768-dim, mean pooling, 2048 ctx. ~0.5 GB VRAM, loads on demand (~2 s)."
+    cmd: |
+      ${server}
+      -m /home/inference/models/gaianet/embeddinggemma-300m-GGUF/embeddinggemma-300m-Q4_K_M.gguf
+      --embeddings --pooling mean
+      -c 2048 -b 2048 -ub 2048 -np 1 -ngl 99 -dev ROCm0 -fa off
+    aliases: ["embeddinggemma", "embedding"]
+    capacities: {vram: 600, ram: 800, gpu: 1}
+    evict_cost: 1
+    ttl: 1800
+    requestTimeout: 120
+    capabilities:
+      embeddings: true
+      in: [text]
+      context: 2048
+
+  # Target embedder: all stores migrate here from embeddinggemma:300m. Resident.
+  # Multimodal (text + image) embeddings via /v1/embeddings. Text items are plain strings; an image item is
+  #   {"content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}}]}
+  # (a bare image_url part is rejected). Verified: red/blue images rank nearest to 'red'/'blue' text.
+  "embeddinggemma-2":
+    name: "EmbeddingGemma 2 (multimodal, resident)"
+    description: "Text+image (and audio) embeddings in one space, 768-dim (Matryoshka 512/256/128). Apache-2.0."
+    cmd: |
+      ${server}
+      -m /home/inference/models/ggml-org/embeddinggemma-2-GGUF/embeddinggemma-2-Q8_0.gguf
+      --mmproj /home/inference/models/ggml-org/embeddinggemma-2-GGUF/mmproj-embeddinggemma-2-Q8_0.gguf
+      --embeddings --pooling mean
+      -c 4096 -b 4096 -ub 4096 -np 1 -ngl 99 -dev ROCm0
+    # A longer input is rejected with a 400, not cut (8192 takes 600 MiB more).
+    aliases: ["embedding-multimodal"]
+    capacities: {vram: 1750, ram: 1200, gpu: 1}   # measured 1718 MiB after 13K tokens in 16 inputs
+    evict_cost: 1000
+    ttl: 0
+    requestTimeout: 120
+    capabilities:
+      embeddings: true
+      in: [text, image, audio]
+      context: 4096
+
+  # ==========================================================================================
+  # RERANKERS
+  # ==========================================================================================
+  "qwen3-reranker-0.6b":
+    name: "Qwen3-Reranker 0.6B"
+    description: "MTEB-R 65.8 / MMTEB-R 66.4 (bge-v2-m3: 57.0 / 58.4). /v1/rerank. Resident. Scores are probabilities (0–1)."
+    cmd: |
+      ${server}
+      -m /home/inference/models/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/qwen3-reranker-0.6b-q8_0.gguf
+      --reranking
+      -c 4096 -b 1024 -ub 1024 -np 1 -ngl 99 -dev ROCm0 -fa on -ctk q8_0 -ctv q8_0
+    # bge-reranker-v2-m3 (MTEB-R 57.0) is weaker; its id is an alias for clients that ask for it.
+    # Note: bge returned raw logits, Qwen3 returns probabilities — clients that read score gaps must convert to log-odds.
+    aliases: ["reranker", "rerank", "bge-reranker-v2-m3"]
+    capacities: {vram: 1150, ram: 700, gpu: 1}
+    evict_cost: 200
+    ttl: 0
+    requestTimeout: 120
+    capabilities:
+      reranker: true
+      context: 4096
+
+  # ==========================================================================================
+  # DECISION MODELS — POST /v1/systemone
+  # ==========================================================================================
+  # Independently ranked #2 on Decision Index 0.3 (56.5). Text only, 8B → evicts the main model when used.
+  "nemotron-3.5-decision-8b":
+    name: "NVIDIA Nemotron 3.5 Decision 8B"
+    description: "Decision model for /v1/systemone (text only). Swaps out the main LLM."
+    cmd: |
+      ${server}
+      -m /home/inference/models/ggml-org/NVIDIA-Nemotron-3.5-Decision-8B-GGUF/NVIDIA-Nemotron-3.5-Decision-8B-Q4_K_M.gguf
+      -c 4096 -b 4096 -ub 4096 -np 1 -ngl 99 -dev ROCm0 -fa on -ctk q8_0 -ctv q8_0
+    aliases: ["decision", "clef-flash:9b-q8_0-8192"]
+    capacities: {vram: 7500, ram: 1500, gpu: 1}
+    evict_cost: 2
+    ttl: 600
+    requestTimeout: 60
+    capabilities:
+      out: [decisions]
+      in: [text]
+
+  # ==========================================================================================
+  # CODE — fill-in-the-middle autocomplete (/infill). Code chat → "coder" alias = Qwen4.
+  # llama-server ignores "suffix" in /v1/completions; compat_gateway.py --fim sends those requests to /infill.
+  # ==========================================================================================
+  "qwen2.5-coder-1.5b-fim":
+    name: "Qwen2.5-Coder 1.5B base (FIM autocomplete)"
+    description: "Editor autocomplete: /infill, or /v1/completions with suffix (OpenAI/Continue style). Apache-2.0."
+    cmd: |
+      python3 /home/inference/compat/compat_gateway.py --host 127.0.0.1 --port ${PORT} --fim
+      --engine http://127.0.0.1:8080/upstream/qwen2.5-coder-1.5b-fim-engine --model-id qwen2.5-coder-1.5b-fim
+    aliases: ["fim", "qwen2.5-coder:1.5b-q4_k_m-autocomplete"]
+    capacities: {ram: 60}
+    evict_cost: 5
+    ttl: 1800
+    requestTimeout: 120
+
+  # the raw llama-server behind the gateway above; not listed in /v1/models
+  "qwen2.5-coder-1.5b-fim-engine":
+    name: "engine: Qwen2.5-Coder 1.5B base (FIM autocomplete)"
+    unlisted: true
+    description: "Low-latency /infill for editor autocomplete (llama.vim / llama.vscode). Apache-2.0."
+    cmd: |
+      ${server}
+      -m /home/inference/models/ggml-org/Qwen2.5-Coder-1.5B-Q8_0-GGUF/qwen2.5-coder-1.5b-q8_0.gguf
+      -c 8192 -b 1024 -ub 1024 -np 1 -ngl 99 -dev ROCm0 -fa on --cache-reuse 256
+    capacities: {vram: 2000, ram: 800, gpu: 1}
+    evict_cost: 5
+    ttl: 1800
+    requestTimeout: 60
+
+  # ==========================================================================================
+  # SPEECH-TO-TEXT
+  # ==========================================================================================
+  # whisper.cpp large-v3: long-form audio, 99 languages, verbose_json/srt/vtt timestamps. Default OpenAI-compatible STT.
+  "whisper":
+    name: "Whisper large-v3 (whisper.cpp)"
+    description: "Long audio, all languages, timestamps (verbose_json, srt, vtt)."
+    proxy: "http://127.0.0.1:9233"
+    checkEndpoint: /v1/audio/transcriptions/
+    cmd: >
+      /home/inference/whisper.cpp/build/bin/whisper-server
+        --host 127.0.0.1 --port 9233
+        -m /home/inference/whisper.cpp/models/ggml-large-v3.bin
+        -l auto --convert --tmp-dir /tmp
+        --request-path /v1/audio/transcriptions --inference-path ""
+
+    aliases: ["whisper-1", "openai/whisper"]
+    capacities: {vram: 3800, ram: 1500, gpu: 1}
+    evict_cost: 5
+    ttl: 900
+    requestTimeout: 600
+    capabilities:
+      in: [audio]
+      out: [text]
+
+  # Cohere Transcribe 2.0 (Apache-2.0): best open WER (DE FLEURS 2.45 vs whisper-v3 3.77), 20–50× realtime on GPU.
+  # 14 languages: ar de el en es fr it ja ko nl pl pt vi zh. llama-server alone takes one chunk of ≤30 s, wav/mp3/flac,
+  # json only; ~/compat/compat_gateway.py --stt in front decodes any format (ffmpeg), splits long audio at the quietest
+  # point before 28 s and returns json/text/verbose_json/srt/vtt.
+  "cohere-transcribe-2.0":
+    name: "Cohere Transcribe 2.0 (GPU, OpenAI-compatible)"
+    description: "Most accurate STT (DE/EN). Any length, any audio format, json/text/verbose_json/srt/vtt."
+    cmd: |
+      python3 /home/inference/compat/compat_gateway.py --host 127.0.0.1 --port ${PORT} --stt --max-seconds 28
+      --engine http://127.0.0.1:8080/upstream/cohere-transcribe-2.0-engine --model-id cohere-transcribe-2.0
+    aliases: ["stt"]
+    capacities: {ram: 60}
+    evict_cost: 5
+    ttl: 900
+    requestTimeout: 1800
+    capabilities:
+      in: [audio]
+      out: [text]
+
+  # the raw llama-server behind the gateway above; not listed in /v1/models
+  "cohere-transcribe-2.0-engine":
+    name: "engine: Cohere Transcribe 2.0 (short clips, GPU)"
+    unlisted: true
+    description: "Most accurate STT for dictation/voice commands up to ~30 s. response_format json/text."
+    cmd: |
+      ${server}
+      -m /home/inference/models/ggml-org/cohere-transcribe-2.0-GGUF/cohere-transcribe-2.0-Q8_0.gguf
+      --mmproj /home/inference/models/ggml-org/cohere-transcribe-2.0-GGUF/mmproj-cohere-transcribe-2.0-Q8_0.gguf
+      -ngl 99 -dev ROCm0 -np 1 -c 8192
+    capacities: {vram: 2900, ram: 600, gpu: 1}
+    evict_cost: 5
+    ttl: 900
+    requestTimeout: 120
+
+  "cohere-transcribe-2.0-nano":
+    name: "Cohere Transcribe 2.0 nano (CPU, OpenAI-compatible)"
+    description: "CPU STT, ~whisper-large-v3 accuracy in DE/EN. Any length, any audio format, all response formats."
+    cmd: |
+      python3 /home/inference/compat/compat_gateway.py --host 127.0.0.1 --port ${PORT} --stt --max-seconds 28
+      --engine http://127.0.0.1:8080/upstream/cohere-transcribe-2.0-nano-engine --model-id cohere-transcribe-2.0-nano
+    aliases: ["stt-cpu"]
+    capacities: {ram: 60}
+    evict_cost: 5
+    ttl: 3600
+    requestTimeout: 1800
+    capabilities:
+      in: [audio]
+      out: [text]
+
+  # the raw llama-server behind the gateway above; not listed in /v1/models
+  # 4 threads: two CPU models with 8 threads each on 8 cores wait for each other. Without that zonos3-mini made
+  # transcriptions take 3-23 s instead of 0.1-0.3 s for over three minutes.
+  "cohere-transcribe-2.0-nano-engine":
+    name: "engine: Cohere Transcribe 2.0 nano (short clips, CPU)"
+    unlisted: true
+    description: "CPU-only STT, 13–21× realtime, about whisper-large-v3 accuracy in DE/EN. Clips up to ~30 s."
+    cmd: |
+      ${server}
+      -m /home/inference/models/ggml-org/cohere-transcribe-2.0-nano-GGUF/cohere-transcribe-2.0-nano-Q8_0.gguf
+      --mmproj /home/inference/models/ggml-org/cohere-transcribe-2.0-nano-GGUF/mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf
+      -ngl 0 --no-mmproj-offload -t 4 -np 1 -c 8192
+    env:
+      - "ROCR_VISIBLE_DEVICES=-1"
+    capacities: {ram: 900}
+    evict_cost: 5
+    ttl: 3600
+    requestTimeout: 120
+
+  # ==========================================================================================
+  # TEXT-TO-SPEECH
+  # ==========================================================================================
+  # ZONOS3-Mini (Zyphra, Apache-2.0): natural multilingual TTS, 43 languages, 27 preset voices + voice cloning, 44.1 kHz.
+  # Clients talk to the GATEWAY (~/tts/zonos_gateway.py, stdlib Python), which makes it OpenAI-compatible:
+  #   * OpenAI voices (alloy, coral, onyx, shimmer, …) → ZONOS voice for the detected language and gender
+  #     (native voice for de/en/fr/it/es/pt/zh/ko/hi/te, else a neutral one — ZONOS speaks all languages with any voice);
+  #     ZONOS voice names (Liesel_de_F_1, Wolfgang_de_M_1, …; GET /upstream/zonos3-mini/voices) are used as given
+  #   * long input is split into sentence chunks ≤260 chars: the engine alone stops after ~33 s of audio and returns
+  #     HTTP 200 with the rest of the text silently missing
+  #   * response_format mp3 (default) / opus / aac / flac / wav / pcm, speed 0.25–4 (ffmpeg); optional "lang"
+  # CPU-only, ~3.5× realtime (88 s of speech in 24 s).
+  "zonos3-mini":
+    name: "ZONOS3 Mini (natural multilingual TTS, CPU)"
+    description: "OpenAI-compatible: OpenAI or ZONOS voices, any length, mp3/opus/aac/flac/wav/pcm. 43 languages, 44.1 kHz."
+    cmd: |
+      python3 /home/inference/tts/zonos_gateway.py --host 127.0.0.1 --port ${PORT}
+      --engine http://127.0.0.1:8080/upstream/zonos3-mini-engine --model-id zonos3-mini
+    env:
+      - "ROCR_VISIBLE_DEVICES=-1"
+    aliases: ["tts-hd", "tts"]
+    capacities: {ram: 100}
+    evict_cost: 5
+    ttl: 1800
+    requestTimeout: 900
+    capabilities:
+      in: [text]
+      out: [audio]
+
+  # the raw llama-server behind the gateway (wav/pcm, ZONOS voices only, ~33 s per call); not listed in /v1/models
+  # 4 threads and low priority, so that speech recognition and live calls go first (see cohere-transcribe-2.0-nano-engine).
+  "zonos3-mini-engine":
+    name: "ZONOS3 Mini engine (raw llama-server)"
+    unlisted: true
+    cmd: |
+      nice -n 10 ${server}
+      -m /home/inference/models/ggml-org/ZONOS3-Mini-GGUF/ZONOS3-Mini-Q8_0.gguf
+      --mmproj /home/inference/models/ggml-org/ZONOS3-Mini-GGUF/mmproj-ZONOS3-Mini-F32.gguf
+      -ngl 0 --no-mmproj-offload -t 4 -np 1
+      --tts-voice Savannah_en-American_F_1
+    env:
+      - "ROCR_VISIBLE_DEVICES=-1"
+    capacities: {ram: 3000}
+    evict_cost: 5
+    ttl: 1800
+    requestTimeout: 300
+
+  # Read-aloud voice for chats: Qwen3-TTS on the GPU with the voice of voice/thorsten.wav, next to Qwen4, embedder and
+  # reranker. zonos_gateway.py adds the voice sample, splits long texts and encodes mp3 (default) and the other formats.
+  # Speaks de, en, zh, ja, ko, fr, ru, pt, es, it; every voice name gives Thorsten.
+  "qwen3-tts":
+    name: "Qwen3-TTS (Thorsten, natural German and English)"
+    description: "OpenAI-compatible: any length, mp3/opus/aac/flac/wav/pcm, 10 languages, one voice (Thorsten)."
+    cmd: |
+      python3 /home/inference/tts/zonos_gateway.py --host 127.0.0.1 --port ${PORT}
+      --engine http://127.0.0.1:8080/upstream/qwen3-tts-engine --model-id qwen3-tts
+      --speaker /home/inference/speech-to-speech/thorsten.wav
+    env:
+      - "ROCR_VISIBLE_DEVICES=-1"
+    capacities: {ram: 60}
+    evict_cost: 5
+    ttl: 1800
+    requestTimeout: 900
+    capabilities:
+      in: [text]
+      out: [audio]
+
+  # The raw engine behind qwen3-tts, one sentence per request.
+  # Qwen3-TTS 1.7B Base clones voice/thorsten.wav, which comes with every request.
+  "qwen3-tts-engine":
+    name: "engine: Qwen3-TTS 1.7B (live calls and read-aloud)"
+    unlisted: true
+    cmd: |
+      ${server}
+      -m /home/inference/models/ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF/Qwen3-TTS-12Hz-1.7B-Base-Q4_K_M.gguf
+      --mmproj /home/inference/models/ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF/mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf
+      -ngl 99 -dev ROCm0 -t 4 -np 1 -c 1024 -b 512 -ub 512
+    capacities: {vram: 3300, ram: 2200, gpu: 1}   # measured 3253 MiB, 2152 MiB RAM
+    evict_cost: 150    # above the chat model, so that nemotron pushes out only that one
+    ttl: 600
+    # A sentence takes up to ~7 s. The voice can hang and block Qwen4 (docs/FINDINGS.md 12).
+    # After this time llama-swap stops it, and the gateway asks once more.
+    requestTimeout: 20
+
+  # ==========================================================================================
+  # LIVE VOICE — WebSocket /v1/realtime?model=voice-live (OpenAI Realtime API, for Open WebUI's Realtime call mode)
+  # ==========================================================================================
+  # Hugging Face speech-to-speech (~/speech-to-speech, repo: voice/) listens and speaks, on the CPU. It has no language
+  # model: serve.py hands every sentence to the chat model through Open WebUI and reads the whole answer out.
+  # cohere-transcribe-2.0-nano -> chat model with its tools -> qwen3-tts, all through llama-swap.
+  # Resident, because Open WebUI gives up if a call does not connect within 15 s. Loads the voice when it starts.
+  "voice-live":
+    name: "Live voice (speech-to-speech calls)"
+    # listed on purpose: inginx only learns model ids from /v1/models
+    description: "OpenAI Realtime API over WebSocket: /v1/realtime?model=voice-live. German and English, interruptible, 2 calls at once."
+    cmd: >
+      /home/inference/speech-to-speech/.venv/bin/python /home/inference/speech-to-speech/serve.py --port ${PORT}
+    checkEndpoint: /v1/pool
+    env:
+      - "HOME=/home/inference"
+    aliases: ["realtime"]
+    capacities: {ram: 1200}   # measured 0.8 GB
+    evict_cost: 100
+    ttl: 0
+
+  # ==========================================================================================
+  # IMAGE GENERATION — stable-diffusion.cpp sd-server, POST /v1/images/generations (b64_json)
+  # --cors-origins: sd-server rejects browser requests whose Origin is not its own listen address (403);
+  # the llama-swap web UI at http://gpu.example.com:8080/ui/ needs to be allowed explicitly.
+  # ==========================================================================================
+  # Z-Image-Turbo (Tongyi, 6B, Apache-2.0): 8 steps, 1024² in ~22 s. Strong prompt adherence + text rendering.
+  "z-image-turbo":
+    name: "Z-Image Turbo (text-to-image)"
+    description: "Default image model. 1024x1024 in ~22 s warm, 33 s cold (whole GPU). Apache-2.0."
+    cmd: |
+      /home/inference/.local/bin/sd-server --listen-ip 127.0.0.1 --listen-port ${PORT}
+      --diffusion-model /home/inference/models/leejet/Z-Image-Turbo-GGUF/z_image_turbo-Q8_0.gguf
+      --vae /home/inference/models/Comfy-Org/Z-Image-Turbo/split_files/vae/ae.safetensors
+      --llm /home/inference/models/unsloth/Qwen3-4B-Instruct-2507-GGUF/Qwen3-4B-Instruct-2507-Q8_0.gguf
+      --steps 8 --cfg-scale 1.0 --sampling-method euler -W 1024 -H 1024
+      --cors-origins http://gpu.example.com:8080,https://gpu.example.com:8080
+    checkEndpoint: /v1/models
+    aliases: ["image", "dall-e-3"]
+    capacities: {vram: 15700, ram: 4000, gpu: 1}   # whole GPU: evicts every GPU model while it runs
+    evict_cost: 3
+    ttl: 300
+    requestTimeout: 600
+    capabilities:
+      in: [text]
+      out: [image]
+
+  # Qwen-Image-2.1-Turbo: higher arena Elo (1026 vs 935), more photographic. LICENSE: Qwen Research — non-commercial only.
+  # Editing needs the Qwen3-VL vision tower (--llm_vision mmproj): without it sd.cpp disables vision and every
+  # /v1/images/edits fails with "Qwen Image 2.1: missing reference image slots".
+  "qwen-image-2.1-turbo":
+    name: "Qwen-Image 2.1 Turbo (generation + editing, non-commercial)"
+    description: "1024x1024 in ~27 s warm, 42 s cold; editing (/v1/images/edits) ~40 s (whole GPU). Non-commercial license."
+    cmd: |
+      /home/inference/.local/bin/sd-server --listen-ip 127.0.0.1 --listen-port ${PORT}
+      --diffusion-model /home/inference/models/unsloth/Qwen-Image-2.1-Turbo-GGUF/qwen-image-2.1-turbo-Q8_0.gguf
+      --vae /home/inference/models/Comfy-Org/Qwen-Image-2.1/vae/qwen_image_2.1_vae_bf16.safetensors
+      --llm /home/inference/models/unsloth/Qwen3-VL-8B-Instruct-GGUF/Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf
+      --llm_vision /home/inference/models/Qwen/Qwen3-VL-8B-Instruct-GGUF/mmproj-Qwen3VL-8B-Instruct-F16.gguf
+      --sigmas qwen-image-2.1-turbo --steps 8 --cfg-scale 1.0 --sampling-method euler -W 1024 -H 1024
+      --cors-origins http://gpu.example.com:8080,https://gpu.example.com:8080
+    checkEndpoint: /v1/models
+    # gpt-image-1 lives here because OpenAI's gpt-image-1 supports /v1/images/edits and Z-Image cannot edit
+    # (an edit request crashes Z-Image's sd-server on an assertion, z_image.hpp:867).
+    aliases: ["gpt-image-1"]
+    capacities: {vram: 15700, ram: 9000, gpu: 1}   # whole GPU: evicts every GPU model while it runs
+    evict_cost: 3
+    ttl: 300
+    requestTimeout: 600
+    capabilities:
+      in: [text, image]
+      out: [image]
+
+# ==========================================================================================
+# STARTUP: bring up the resident set (order: small first, main last)
+# ==========================================================================================
+hooks:
+  on_startup:
+    preload:
+      - "embeddinggemma-2"
+      - "qwen3-reranker-0.6b"
+      - "qwen4-35b-a3b"
+      - "voice-live"
