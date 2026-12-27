@@ -5,10 +5,21 @@
 | Dictation and read-aloud in Open WebUI | `cohere-transcribe-2.0-nano` (CPU) | `qwen3-tts` (GPU) |
 | Live calls in the browser | the same, inside `voice-live` | the same, inside `voice-live` |
 
-The voice is Qwen3-TTS with the sample `voice/thorsten.wav`, whatever voice name is asked for. It is a German speaker and speaks other languages with that voice, too.
-For another voice, replace the sample. `zonos3-mini` offers 27 more voices for read-aloud.
+Qwen3-TTS copies the voice of a short recording, [the voice sample](#the-voice-sample), whatever voice name is asked for, and speaks other languages with it, too.
+`zonos3-mini` offers 27 more voices for read-aloud and needs no sample.
 
 **The setup is made for German.** `voice/serve.py` splits sentences by German rules and has its few fixed sentences in German and English.
+
+## The voice sample
+
+**The repository contains no recording. Without one, `qwen3-tts` doesn't start and calls stay silent.** It belongs at `~/speech-to-speech/thorsten.wav` on the GPU host: a WAV file of less than 10 s.
+`voice/setup.sh` copies it there if you put it at `voice/thorsten.wav` first. Git ignores WAV files, so it isn't committed by accident.
+
+- **The voice this was tested with:** a recording of 6.6 s from the German dataset [Thorsten-Voice](https://huggingface.co/datasets/Thorsten-Voice/TV-44kHz-Full) (CC0). Find the one whose text is `THORSTEN_TEXT` in [`tts/tts_common.py`](../tts/tts_common.py), and convert it: `ffmpeg -i recording.wav -ac 1 -ar 24000 voice/thorsten.wav`.
+- **Your own voice or another one:** convert it the same way, and add what is said in it to the command of `qwen3-tts` in `llama-swap/config.yaml`: `--speaker-text "…"`. The words must match the recording. Only use a voice with the speaker's consent.
+- **Record in a quiet room.** Background noise is copied, too, and is heard in every answer.
+
+After changing only the file, unload the voice: `curl -X POST localhost:8080/api/models/unload/qwen3-tts`.
 
 ## How a live call works
 
@@ -54,6 +65,7 @@ Use it for [an extra entry](OPEN-WEBUI.md#an-entry-for-calls).
 - **In calls:** Open WebUI 0.14.3 gives the voice only finished answers. The filter therefore puts the sentence into the voice transcript of the running answer. The browser sends that to `voice-live`, and `serve.py` speaks it. An Open WebUI update can break this. Then calls are silent during tools again, and nothing else changes.
 - **In typed chats** Open WebUI shows it on the running tool call.
 - Only the first sentence of an answer is spoken.
+- **One entry for everyone:** the entry can have a terminal that only some people may use. Open WebUI leaves out tools an account may not use, but it refuses a whole scheduled task because of the terminal. The filter leaves the terminal out in that case.
 
 **Sub-agents** work in the background, and Open WebUI answers their report in the chat by itself. `voice-live` speaks that answer, too, if the call is still on.
 

@@ -1,7 +1,7 @@
 """
 title: Announce tool calls
 description: Has the model say in one sentence what it looks up before a tool runs. Used by the models it is switched on for, in any chat; in live calls the sentence is spoken.
-version: 1.1
+version: 1.2
 """
 
 import json
@@ -22,6 +22,18 @@ class Filter:
     def __init__(self):
         self.valves = self.Valves()
         self.calls = OrderedDict()  # answer id: arguments of its first tool call so far, then None
+
+    async def inlet(self, body: dict, __user__: dict = None) -> dict:
+        """Leaves out the model's terminal for people who may not use it. Open WebUI would refuse their scheduled tasks."""
+        machine = body.get('machine_id') or body.get('terminal_id')
+        if machine and __user__:
+            try:
+                from open_webui.utils.machines import can_use_machine
+            except ImportError:  # internal code that an update may move
+                return body
+            if not await can_use_machine(__user__, machine):
+                return {k: v for k, v in body.items() if k not in ('machine_id', 'terminal_id')}
+        return body
 
     def request(self, body: dict, __metadata__: dict = None, __message_id__: str = None) -> dict:
         """Makes the sentence a required part of every tool call. Asked for it in the system prompt, Qwen4 mostly forgot it."""

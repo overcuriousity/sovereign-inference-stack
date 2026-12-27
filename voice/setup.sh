@@ -7,7 +7,8 @@ DEST=$HOME/speech-to-speech
 mkdir -p "$DEST"
 [ -d "$DEST/.venv" ] || python3 -m venv "$DEST/.venv"
 "$DEST/.venv/bin/pip" install -q -r requirements.txt
-install -m 644 serve.py thorsten.wav "$DEST/"
+install -m 644 serve.py "$DEST/"
+if [ -f thorsten.wav ]; then install -m 644 thorsten.wav "$DEST/"; fi      # the voice sample is not in the repo, docs/VOICE.md
 mkdir -p "$HOME/tts" && install -m 644 ../tts/tts_common.py "$HOME/tts/"      # serve.py uses it
 
 # The same three downloads that speech-to-speech 1.1.0 makes at its first start. Here, because serve.py goes offline as
@@ -28,3 +29,4 @@ SUMS
 sha256sum hf/hub/models--pipecat-ai--smart-turn-v3/snapshots/*/smart-turn-v3.2-cpu.onnx | grep -q ^2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f \
   || echo "Smart Turn differs from the one this was tested with"
 echo "Installed. llama-swap starts it as voice-live."
+[ -f "$DEST/thorsten.wav" ] || echo "STILL MISSING: the voice sample $DEST/thorsten.wav. Without it nothing is spoken, see docs/VOICE.md"
