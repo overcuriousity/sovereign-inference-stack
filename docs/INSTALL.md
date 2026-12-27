@@ -27,7 +27,7 @@ If more proxies are in front, they must pass WebSockets, allow uploads of 100 MB
 6. Download the models: `scripts/fetch-all-models.sh` (152 GB, checked against the hashes in `models/manifest.tsv`). The whisper script has already fetched its own 3 GB. **Look at the licences of the models you use**, `qwen-image-2.1-turbo` for example is non-commercial.
 7. Install the gateways and the voice server:
    - `mkdir -p ~/compat ~/tts && cp compat/compat_gateway.py ~/compat/ && cp tts/*.py ~/tts/`
-   - `voice/setup.sh`
+   - Put a [voice sample](VOICE.md#the-voice-sample) at `voice/thorsten.wav`, then run `voice/setup.sh`
 8. Create the folder for Qwen4's prompt cache and its cron line ([SYSTEM.md](SYSTEM.md#prompt-cache-on-disk-qwen4)).
 9. `scripts/deploy-llama-swap-config.sh` installs the config and starts llama-swap. `curl -s localhost:8080/running` then shows the four models that load at startup.
 10. Run the acceptance sweep. It swaps models in and out for 11 to 40 minutes and exits 0 only if every check passes:

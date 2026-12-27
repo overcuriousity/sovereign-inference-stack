@@ -635,7 +635,7 @@ models:
     ttl: 1800
     requestTimeout: 300
 
-  # Read-aloud voice for chats: Qwen3-TTS on the GPU with the voice of voice/thorsten.wav, next to Qwen4, embedder and
+  # Read-aloud voice for chats: Qwen3-TTS on the GPU with the voice of a short sample (docs/VOICE.md), next to Qwen4, embedder and
   # reranker. zonos_gateway.py adds the voice sample, splits long texts and encodes mp3 (default) and the other formats.
   # Speaks de, en, zh, ja, ko, fr, ru, pt, es, it; every voice name gives Thorsten.
   "qwen3-tts":
@@ -656,7 +656,7 @@ models:
       out: [audio]
 
   # The raw engine behind qwen3-tts, one sentence per request.
-  # Qwen3-TTS 1.7B Base clones voice/thorsten.wav, which comes with every request.
+  # Qwen3-TTS 1.7B Base clones the voice sample, which comes with every request.
   "qwen3-tts-engine":
     name: "engine: Qwen3-TTS 1.7B (live calls and read-aloud)"
     unlisted: true

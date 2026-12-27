@@ -24,7 +24,7 @@ FORMATS = {
     "opus": "audio/ogg", "aac": "audio/aac", "flac": "audio/flac",
 }
 
-# What voice/thorsten.wav says, the speaker sample for Qwen3-TTS (Thorsten-Voice/TV-44kHz-Full, CC0).
+# What the default voice sample says (from Thorsten-Voice/TV-44kHz-Full, CC0). For another sample use --speaker-text.
 THORSTEN_TEXT = "Olaf Thiele war ebenfalls Teil unserer kleinen TTS Gemeinschaft und hat mich sehr mit Rechenleistung unterstützt."
 # Qwen3-TTS garbles these ("-4 °C" became "vier Doktrés"); plain numbers, times and prices are fine.
 UNITS = [(r"(?<=°)(C?)\s*/\s*(?=[-−–]?\d)", r"\1, ", r"\1, "), (r"(?<![\w\d])[-−–](?=\d)", "minus ", "minus "), (r"\s*°\s*C\b", " Grad", " degrees"), (r"\s*°\s*F\b", " Grad Fahrenheit", " degrees Fahrenheit"), (r"\s*°", " Grad", " degrees"),

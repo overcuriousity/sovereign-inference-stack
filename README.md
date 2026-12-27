@@ -70,5 +70,5 @@ docs/                the manual
 
 ## Licences
 
-Everything in this repository is under the [Apache License 2.0](LICENSE), except the voice sample below. Models have their own licences. `qwen-image-2.1-turbo` is **non-commercial**. The voice sample `voice/thorsten.wav` comes from the dataset
-[Thorsten-Voice](https://huggingface.co/datasets/Thorsten-Voice/TV-44kHz-Full) (CC0).
+Everything in this repository is under the [Apache License 2.0](LICENSE). Models have their own licences. `qwen-image-2.1-turbo` is **non-commercial**.
+The voice needs a short recording that is not included, see [docs/VOICE.md](docs/VOICE.md#the-voice-sample).
